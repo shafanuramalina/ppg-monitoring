@@ -1,0 +1,484 @@
+
+<!DOCTYPE html>
+<html lang="id">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+
+    <title>PPG Monitoring Dashboard</title>
+
+    <!-- Chart.js -->
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+
+    <!-- MQTT.js -->
+    <script src="https://unpkg.com/mqtt/dist/mqtt.min.js"></script>
+
+    <style>
+        * {
+            box-sizing: border-box;
+        }
+
+        body {
+            margin: 0;
+            padding: 20px;
+            font-family: Arial, sans-serif;
+            background: #f1f5f9;
+            color: #1e293b;
+        }
+
+        .container {
+            max-width: 1100px;
+            margin: auto;
+        }
+
+        header {
+            text-align: center;
+            margin-bottom: 25px;
+        }
+
+        header h1 {
+            color: #0f172a;
+            margin-bottom: 8px;
+        }
+
+        header p {
+            color: #64748b;
+        }
+
+        .status-card {
+            background: white;
+            padding: 18px;
+            border-radius: 12px;
+            margin-bottom: 20px;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            box-shadow: 0 2px 8px #00000010;
+        }
+
+        .status {
+            font-weight: bold;
+        }
+
+        .connected {
+            color: #16a34a;
+        }
+
+        .disconnected {
+            color: #dc2626;
+        }
+
+        .connecting {
+            color: #d97706;
+        }
+
+        .info-grid {
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 18px;
+            margin-bottom: 20px;
+        }
+
+        .info-card {
+            background: white;
+            padding: 20px;
+            border-radius: 12px;
+            box-shadow: 0 2px 8px #00000010;
+        }
+
+        .info-card h3 {
+            margin: 0 0 12px;
+        }
+
+        .value {
+            font-size: 27px;
+            font-weight: bold;
+        }
+
+        .ir-value {
+            color: #2563eb;
+        }
+
+        .red-value {
+            color: #dc2626;
+        }
+
+        .chart-card {
+            background: white;
+            padding: 20px;
+            border-radius: 12px;
+            margin-bottom: 22px;
+            box-shadow: 0 2px 8px #00000010;
+        }
+
+        .chart-card h2 {
+            margin-top: 0;
+        }
+
+        .chart-container {
+            position: relative;
+            height: 300px;
+            width: 100%;
+        }
+
+        footer {
+            text-align: center;
+            color: #64748b;
+            font-size: 13px;
+            padding: 15px;
+        }
+
+        @media (max-width: 600px) {
+            .info-grid {
+                grid-template-columns: 1fr;
+            }
+
+            .chart-container {
+                height: 240px;
+            }
+        }
+    </style>
+</head>
+
+<body>
+
+<div class="container">
+
+    <!-- HEADER -->
+    <header>
+        <h1>PPG Monitoring Dashboard</h1>
+        <p>ESP32 + MAX30102 | Real-Time Signal Monitoring</p>
+    </header>
+
+    <!-- MQTT STATUS -->
+    <div class="status-card">
+
+        <strong>MQTT Connection</strong>
+
+        <span id="mqttStatus" class="status connecting">
+            CONNECTING...
+        </span>
+
+    </div>
+
+    <!-- DATA VALUE -->
+    <div class="info-grid">
+
+        <div class="info-card">
+
+            <h3>IR Signal</h3>
+
+            <div class="value ir-value" id="irValue">
+                0.00
+            </div>
+
+        </div>
+
+        <div class="info-card">
+
+            <h3>RED Signal</h3>
+
+            <div class="value red-value" id="redValue">
+                0.00
+            </div>
+
+        </div>
+
+    </div>
+
+    <!-- IR GRAPH -->
+    <div class="chart-card">
+
+        <h2>IR Signal Waveform</h2>
+
+        <div class="chart-container">
+            <canvas id="irChart"></canvas>
+        </div>
+
+    </div>
+
+    <!-- RED GRAPH -->
+    <div class="chart-card">
+
+        <h2>RED Signal Waveform</h2>
+
+        <div class="chart-container">
+            <canvas id="redChart"></canvas>
+        </div>
+
+    </div>
+
+    <footer>
+        PPG Monitoring System | Biomedical Engineering
+    </footer>
+
+</div>
+
+
+<script>
+
+// =====================================
+// 1. MQTT CONFIGURATION
+// =====================================
+
+const broker = "wss://broker.emqx.io:8084/mqtt";
+
+const topic = "ppg/demo-kelompok-unik/raw";
+
+const client = mqtt.connect(broker, {
+    reconnectPeriod: 3000,
+    connectTimeout: 10000,
+    clean: true
+});
+
+const mqttStatus = document.getElementById("mqttStatus");
+
+
+// =====================================
+// 2. DATA STORAGE
+// =====================================
+
+const MAX_POINTS = 300;
+
+let sampleNumber = 0;
+
+let irData = [];
+
+let redData = [];
+
+let labels = [];
+
+
+// =====================================
+// 3. IR CHART
+// =====================================
+
+const irChart = new Chart(
+    document.getElementById("irChart"),
+    {
+        type: "line",
+
+        data: {
+            labels: labels,
+
+            datasets: [{
+                label: "IR Signal",
+                data: irData,
+
+                borderColor: "#2563eb",
+                borderWidth: 1.5,
+
+                pointRadius: 0,
+                tension: 0.1
+            }]
+        },
+
+        options: {
+            responsive: true,
+            maintainAspectRatio: false,
+            animation: false,
+
+            scales: {
+                x: {
+                    title: {
+                        display: true,
+                        text: "Sample"
+                    }
+                },
+
+                y: {
+                    title: {
+                        display: true,
+                        text: "Amplitude"
+                    }
+                }
+            }
+        }
+    }
+);
+
+
+// =====================================
+// 4. RED CHART
+// =====================================
+
+const redChart = new Chart(
+    document.getElementById("redChart"),
+    {
+        type: "line",
+
+        data: {
+            labels: labels,
+
+            datasets: [{
+                label: "RED Signal",
+                data: redData,
+
+                borderColor: "#dc2626",
+                borderWidth: 1.5,
+
+                pointRadius: 0,
+                tension: 0.1
+            }]
+        },
+
+        options: {
+            responsive: true,
+            maintainAspectRatio: false,
+            animation: false,
+
+            scales: {
+                x: {
+                    title: {
+                        display: true,
+                        text: "Sample"
+                    }
+                },
+
+                y: {
+                    title: {
+                        display: true,
+                        text: "Amplitude"
+                    }
+                }
+            }
+        }
+    }
+);
+
+
+// =====================================
+// 5. MQTT CONNECTED
+// =====================================
+
+client.on("connect", function() {
+
+    mqttStatus.innerText = "CONNECTED";
+
+    mqttStatus.className = "status connected";
+
+    console.log("MQTT CONNECTED");
+
+    client.subscribe(topic, function(error) {
+
+        if (error) {
+            console.log("SUBSCRIBE ERROR:", error);
+        } else {
+            console.log("SUBSCRIBED:", topic);
+        }
+
+    });
+
+});
+
+
+// =====================================
+// 6. MQTT DISCONNECTED
+// =====================================
+
+client.on("offline", function() {
+
+    mqttStatus.innerText = "OFFLINE";
+
+    mqttStatus.className = "status disconnected";
+
+});
+
+client.on("reconnect", function() {
+
+    mqttStatus.innerText = "RECONNECTING";
+
+    mqttStatus.className = "status connecting";
+
+});
+
+client.on("error", function(error) {
+
+    console.log("MQTT ERROR:", error);
+
+    mqttStatus.innerText = "ERROR";
+
+    mqttStatus.className = "status disconnected";
+
+});
+
+
+// =====================================
+// 7. RECEIVE MQTT DATA
+// =====================================
+
+client.on("message", function(receivedTopic, message) {
+
+    if (receivedTopic !== topic) {
+        return;
+    }
+
+    try {
+
+        const data = JSON.parse(message.toString());
+
+        const ir = Number(data.ir);
+
+        const red = Number(data.red);
+
+        if (!Number.isFinite(ir) ||
+            !Number.isFinite(red)) {
+            return;
+        }
+
+        sampleNumber++;
+
+        // SAVE DATA
+
+        labels.push(sampleNumber);
+
+        irData.push(ir);
+
+        redData.push(red);
+
+        // UPDATE VALUE DISPLAY
+
+        document.getElementById("irValue").innerText =
+            ir.toFixed(2);
+
+        document.getElementById("redValue").innerText =
+            red.toFixed(2);
+
+        // LIMIT DATA TO 300 POINTS
+
+        if (labels.length > MAX_POINTS) {
+
+            labels.shift();
+
+            irData.shift();
+
+            redData.shift();
+
+        }
+
+        // UPDATE GRAPH
+
+        irChart.update("none");
+
+        redChart.update("none");
+
+        console.log(
+            "IR:", ir,
+            "RED:", red
+        );
+
+    }
+
+    catch(error) {
+
+        console.log("DATA ERROR:", error);
+
+    }
+
+});
+
+</script>
+
+</body>
+</html>
