@@ -15,7 +15,6 @@
     <script src="https://unpkg.com/mqtt/dist/mqtt.min.js"></script>
 
     <style>
-
         * {
             box-sizing: border-box;
         }
@@ -106,8 +105,7 @@
             font-size: 25px;
         }
 
-        /* TWO COLUMN LAYOUT */
-
+        /* 2 KOLOM */
         .chart-grid {
             display: grid;
             grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -132,22 +130,6 @@
             position: relative;
             width: 100%;
             height: 300px;
-        }
-
-        .sample-info {
-            background: white;
-            padding: 18px;
-            border-radius: 12px;
-            margin-bottom: 25px;
-            box-shadow: 0 2px 8px #00000010;
-            display: flex;
-            justify-content: space-between;
-            flex-wrap: wrap;
-            gap: 12px;
-        }
-
-        .sample-info strong {
-            color: #2563eb;
         }
 
         footer {
@@ -183,14 +165,12 @@
     <!-- HEADER -->
 
     <header>
-
         <h1>PPG Monitoring Dashboard</h1>
 
         <p>
             ESP32 + MAX30102 |
             Real-Time Signal Monitoring & Filtering
         </p>
-
     </header>
 
 
@@ -221,7 +201,6 @@
 
         </div>
 
-
         <div class="info-card">
 
             <h3>Raw RED Signal</h3>
@@ -230,28 +209,6 @@
                 0.00
             </div>
 
-        </div>
-
-    </div>
-
-
-    <!-- SAMPLE INFORMATION -->
-
-    <div class="sample-info">
-
-        <div>
-            Total Sample:
-            <strong id="sampleCount">0</strong>
-        </div>
-
-        <div>
-            Visible Sample:
-            <strong id="visibleCount">0</strong>
-        </div>
-
-        <div>
-            Window:
-            <strong id="windowInfo">300</strong>
         </div>
 
     </div>
@@ -338,9 +295,7 @@
 
 
     <footer>
-
         PPG Monitoring System | Biomedical Engineering
-
     </footer>
 
 </div>
@@ -374,18 +329,25 @@ const mqttStatus =
 // 2. SAMPLING CONFIGURATION
 // =====================================
 
+// ESP32 mengirim 1 data setiap 5 sampel
+// Sensor sampling rate = 100 Hz
+// Maka data MQTT = 20 Hz
+
 const FS = 20;
 
-// Jumlah titik yang terlihat pada grafik
-const WINDOW_SIZE = 300;
+const MAX_POINTS = 300;
 
-// Penghitung total sampel
 let sampleNumber = 0;
 
 
 // =====================================
 // 3. BUTTERWORTH BIQUAD FILTER
 // =====================================
+
+// Setiap channel menggunakan:
+// High-pass 0.5 Hz
+// Low-pass 4.5 Hz
+// Q Butterworth = 0.7071
 
 class BiquadFilter {
 
@@ -397,7 +359,8 @@ class BiquadFilter {
 
         const sinw0 = Math.sin(w0);
 
-        const alpha = sinw0 / (2 * Q);
+        const alpha =
+            sinw0 / (2 * Q);
 
         let b0, b1, b2, a0, a1, a2;
 
@@ -503,30 +466,36 @@ class BiquadFilter {
 // 4. BANDPASS FILTER
 // =====================================
 
+// High-pass + Low-pass
+// Filter terpisah untuk IR dan RED
+
 class BandPassFilter {
 
     constructor(fs) {
 
-        this.highpass = new BiquadFilter(
-            "highpass",
-            0.5,
-            fs
-        );
+        this.highpass =
+            new BiquadFilter(
+                "highpass",
+                0.5,
+                fs
+            );
 
-        this.lowpass = new BiquadFilter(
-            "lowpass",
-            4.5,
-            fs
-        );
+        this.lowpass =
+            new BiquadFilter(
+                "lowpass",
+                4.5,
+                fs
+            );
 
     }
 
-
     process(input) {
 
-        const hp = this.highpass.process(input);
+        const hp =
+            this.highpass.process(input);
 
-        const lp = this.lowpass.process(hp);
+        const lp =
+            this.lowpass.process(hp);
 
         return lp;
 
@@ -539,9 +508,11 @@ class BandPassFilter {
 // 5. INITIALIZE FILTER
 // =====================================
 
-const redFilter = new BandPassFilter(FS);
+const redFilter =
+    new BandPassFilter(FS);
 
-const irFilter = new BandPassFilter(FS);
+const irFilter =
+    new BandPassFilter(FS);
 
 
 // =====================================
@@ -575,7 +546,7 @@ function createChart(canvasId, label, color, data) {
 
             data: {
 
-                labels: [],
+                labels: labels,
 
                 datasets: [{
 
@@ -633,7 +604,7 @@ function createChart(canvasId, label, color, data) {
 
                             display: true,
 
-                            text: "Sample Number"
+                            text: "Sample"
 
                         },
 
@@ -672,6 +643,8 @@ function createChart(canvasId, label, color, data) {
 // 8. CREATE FOUR GRAPHS
 // =====================================
 
+// GRAPH 1: RAW RED
+
 const rawRedChart = createChart(
 
     "rawRedChart",
@@ -684,6 +657,8 @@ const rawRedChart = createChart(
 
 );
 
+
+// GRAPH 2: FILTERED RED
 
 const filteredRedChart = createChart(
 
@@ -698,6 +673,8 @@ const filteredRedChart = createChart(
 );
 
 
+// GRAPH 3: RAW IR
+
 const rawIrChart = createChart(
 
     "rawIrChart",
@@ -710,6 +687,8 @@ const rawIrChart = createChart(
 
 );
 
+
+// GRAPH 4: FILTERED IR
 
 const filteredIrChart = createChart(
 
@@ -732,7 +711,8 @@ client.on("connect", function() {
 
     mqttStatus.innerText = "CONNECTED";
 
-    mqttStatus.className = "status connected";
+    mqttStatus.className =
+        "status connected";
 
     console.log("MQTT CONNECTED");
 
@@ -740,13 +720,17 @@ client.on("connect", function() {
 
         if (error) {
 
-            console.log("SUBSCRIBE ERROR:", error);
+            console.log(
+                "SUBSCRIBE ERROR:",
+                error
+            );
 
-        }
+        } else {
 
-        else {
-
-            console.log("SUBSCRIBED:", topic);
+            console.log(
+                "SUBSCRIBED:",
+                topic
+            );
 
         }
 
@@ -763,7 +747,8 @@ client.on("offline", function() {
 
     mqttStatus.innerText = "OFFLINE";
 
-    mqttStatus.className = "status disconnected";
+    mqttStatus.className =
+        "status disconnected";
 
 });
 
@@ -772,7 +757,8 @@ client.on("reconnect", function() {
 
     mqttStatus.innerText = "RECONNECTING";
 
-    mqttStatus.className = "status connecting";
+    mqttStatus.className =
+        "status connecting";
 
 });
 
@@ -783,14 +769,14 @@ client.on("error", function(error) {
 
     mqttStatus.innerText = "ERROR";
 
-    mqttStatus.className = "status disconnected";
+    mqttStatus.className =
+        "status disconnected";
 
 });
 
 
 // =====================================
 // 11. RECEIVE MQTT DATA
-// SLIDING WINDOW REAL-TIME
 // =====================================
 
 client.on("message", function(receivedTopic, message) {
@@ -803,7 +789,8 @@ client.on("message", function(receivedTopic, message) {
 
     try {
 
-        const data = JSON.parse(message.toString());
+        const data =
+            JSON.parse(message.toString());
 
         const ir = Number(data.ir);
 
@@ -824,23 +811,20 @@ client.on("message", function(receivedTopic, message) {
 
 
         // =================================
-        // A. COUNT SAMPLE
+        // RAW SIGNAL
         // =================================
 
         sampleNumber++;
 
+        const filteredRed =
+            redFilter.process(red);
 
-        // =================================
-        // B. FILTER SIGNAL
-        // =================================
-
-        const filteredRed = redFilter.process(red);
-
-        const filteredIr = irFilter.process(ir);
+        const filteredIr =
+            irFilter.process(ir);
 
 
         // =================================
-        // C. ADD NEW SAMPLE
+        // SAVE DATA
         // =================================
 
         labels.push(sampleNumber);
@@ -855,11 +839,24 @@ client.on("message", function(receivedTopic, message) {
 
 
         // =================================
-        // D. SLIDING WINDOW
-        // REMOVE OLDEST SAMPLE
+        // UPDATE VALUE DISPLAY
         // =================================
 
-        if (labels.length > WINDOW_SIZE) {
+        document.getElementById("irValue").innerText =
+
+            ir.toFixed(2);
+
+
+        document.getElementById("redValue").innerText =
+
+            red.toFixed(2);
+
+
+        // =================================
+        // LIMIT DATA
+        // =================================
+
+        if (labels.length > MAX_POINTS) {
 
             labels.shift();
 
@@ -875,53 +872,7 @@ client.on("message", function(receivedTopic, message) {
 
 
         // =================================
-        // E. UPDATE VALUE DISPLAY
-        // =================================
-
-        document.getElementById("irValue").innerText =
-
-            ir.toFixed(2);
-
-
-        document.getElementById("redValue").innerText =
-
-            red.toFixed(2);
-
-
-        // =================================
-        // F. UPDATE SAMPLE COUNTER
-        // =================================
-
-        document.getElementById("sampleCount").innerText =
-
-            sampleNumber.toLocaleString("id-ID");
-
-
-        document.getElementById("visibleCount").innerText =
-
-            labels.length.toLocaleString("id-ID");
-
-
-        document.getElementById("windowInfo").innerText =
-
-            WINDOW_SIZE.toLocaleString("id-ID");
-
-
-        // =================================
-        // G. UPDATE CHART LABELS
-        // =================================
-
-        rawRedChart.data.labels = labels;
-
-        filteredRedChart.data.labels = labels;
-
-        rawIrChart.data.labels = labels;
-
-        filteredIrChart.data.labels = labels;
-
-
-        // =================================
-        // H. UPDATE FOUR GRAPHS
+        // UPDATE FOUR GRAPHS
         // =================================
 
         rawRedChart.update("none");
@@ -933,21 +884,16 @@ client.on("message", function(receivedTopic, message) {
         filteredIrChart.update("none");
 
 
-        // =================================
-        // I. DEBUG MONITORING
-        // =================================
-
+        // DEBUG
         console.log(
 
-            "Sample:", sampleNumber,
+            "RAW RED:", red,
 
-            "| Raw RED:", red,
+            "FILTERED RED:", filteredRed,
 
-            "| Filtered RED:", filteredRed,
+            "RAW IR:", ir,
 
-            "| Raw IR:", ir,
-
-            "| Filtered IR:", filteredIr
+            "FILTERED IR:", filteredIr
 
         );
 
@@ -955,7 +901,10 @@ client.on("message", function(receivedTopic, message) {
 
     catch(error) {
 
-        console.log("DATA ERROR:", error);
+        console.log(
+            "DATA ERROR:",
+            error
+        );
 
     }
 
@@ -964,5 +913,4 @@ client.on("message", function(receivedTopic, message) {
 </script>
 
 </body>
-
 </html>
