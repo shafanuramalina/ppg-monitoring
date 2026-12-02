@@ -329,16 +329,14 @@ const mqttStatus =
 // 2. SAMPLING CONFIGURATION
 // =====================================
 
-// Sampling rate sensor = 100 Hz
-// ESP32 mengirim setiap 5 sampel
-// MQTT sampling rate = 20 Hz
+// ESP32 mengirim 1 data setiap 5 sampel
+// Sensor sampling rate = 100 Hz
+// Maka data MQTT = 20 Hz
 
 const FS = 20;
 
-// Maksimal data yang ditampilkan
-const MAX_POINTS = 15000;
+const MAX_POINTS = 300;
 
-// Penghitung sampel berjalan
 let sampleNumber = 0;
 
 
