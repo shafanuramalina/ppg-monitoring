@@ -1,54 +1,326 @@
+
+<!DOCTYPE html>
+<html lang="id">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+
+    <title>PPG Monitoring Dashboard</title>
+
+    <!-- Chart.js -->
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+
+    <!-- MQTT.js -->
+    <script src="https://unpkg.com/mqtt/dist/mqtt.min.js"></script>
+
+    <style>
+        * {
+            box-sizing: border-box;
+        }
+
+        body {
+            margin: 0;
+            padding: 20px;
+            font-family: Arial, sans-serif;
+            background: #f1f5f9;
+            color: #1e293b;
+        }
+
+        .container {
+            max-width: 1200px;
+            margin: auto;
+        }
+
+        header {
+            text-align: center;
+            margin-bottom: 25px;
+        }
+
+        header h1 {
+            color: #0f172a;
+        }
+
+        header p {
+            color: #64748b;
+        }
+
+        .status-card,
+        .info-card,
+        .chart-card {
+            background: white;
+            padding: 20px;
+            border-radius: 12px;
+            margin-bottom: 20px;
+            box-shadow: 0 2px 8px #00000010;
+        }
+
+        .status-card {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            flex-wrap: wrap;
+            gap: 10px;
+        }
+
+        .connected {
+            color: #16a34a;
+            font-weight: bold;
+        }
+
+        .disconnected {
+            color: #dc2626;
+            font-weight: bold;
+        }
+
+        .connecting {
+            color: #d97706;
+            font-weight: bold;
+        }
+
+        .info-grid {
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 18px;
+            margin-bottom: 20px;
+        }
+
+        .value {
+            font-size: 28px;
+            font-weight: bold;
+        }
+
+        .ir-value {
+            color: #2563eb;
+        }
+
+        .red-value {
+            color: #dc2626;
+        }
+
+        .chart-container {
+            position: relative;
+            width: 100%;
+            height: 320px;
+        }
+
+        .filter-info {
+            color: #64748b;
+            font-size: 13px;
+            margin-top: 8px;
+        }
+
+        footer {
+            text-align: center;
+            color: #64748b;
+            font-size: 13px;
+            padding: 15px;
+        }
+
+        @media (max-width: 600px) {
+            .info-grid {
+                grid-template-columns: 1fr;
+            }
+
+            .chart-container {
+                height: 260px;
+            }
+        }
+    </style>
+
+</head>
+
+<body>
+
+<div class="container">
+
+    <!-- HEADER -->
+
+    <header>
+        <h1>PPG Monitoring Dashboard</h1>
+        <p>ESP32 + MAX30102 | Real-Time Monitoring</p>
+    </header>
+
+
+    <!-- MQTT STATUS -->
+
+    <div class="status-card">
+
+        <strong>MQTT Connection</strong>
+
+        <span id="mqttStatus" class="connecting">
+            CONNECTING...
+        </span>
+
+    </div>
+
+
+    <!-- DATA VALUE -->
+
+    <div class="info-grid">
+
+        <div class="info-card">
+
+            <h3>IR Signal</h3>
+
+            <div class="value ir-value" id="irValue">
+                0.00
+            </div>
+
+            <p class="filter-info">Filtered IR Amplitude</p>
+
+        </div>
+
+
+        <div class="info-card">
+
+            <h3>RED Signal</h3>
+
+            <div class="value red-value" id="redValue">
+                0.00
+            </div>
+
+            <p class="filter-info">Filtered RED Amplitude</p>
+
+        </div>
+
+    </div>
+
+
+    <!-- IR GRAPH -->
+
+    <div class="chart-card">
+
+        <h2>IR Signal Waveform</h2>
+
+        <div class="chart-container">
+
+            <canvas id="irChart"></canvas>
+
+        </div>
+
+        <p class="filter-info">
+            Gray = Raw IR | Blue = Filtered IR
+        </p>
+
+    </div>
+
+
+    <!-- RED GRAPH -->
+
+    <div class="chart-card">
+
+        <h2>RED Signal Waveform</h2>
+
+        <div class="chart-container">
+
+            <canvas id="redChart"></canvas>
+
+        </div>
+
+        <p class="filter-info">
+            Gray = Raw RED | Red = Filtered RED
+        </p>
+
+    </div>
+
+
+    <footer>
+        PPG Monitoring System | Biomedical Engineering
+    </footer>
+
+</div>
+
+
 <script>
 
 // =====================================
-// 1. MQTT CONFIGURATION
+// 1. CHECK LIBRARIES
+// =====================================
+
+if (typeof Chart === "undefined") {
+
+    document.getElementById("mqttStatus").innerText =
+        "CHART.JS NOT LOADED";
+
+    throw new Error("Chart.js failed to load");
+
+}
+
+if (typeof mqtt === "undefined") {
+
+    document.getElementById("mqttStatus").innerText =
+        "MQTT.JS NOT LOADED";
+
+    throw new Error("MQTT.js failed to load");
+
+}
+
+
+// =====================================
+// 2. MQTT CONFIGURATION
 // =====================================
 
 const broker = "wss://broker.emqx.io:8084/mqtt";
 
 const topic = "ppg/demo-kelompok-unik/raw";
 
-const client = mqtt.connect(broker, {
-    reconnectPeriod: 3000,
-    connectTimeout: 10000,
-    clean: true
-});
-
 const mqttStatus = document.getElementById("mqttStatus");
 
+const client = mqtt.connect(broker, {
+
+    reconnectPeriod: 3000,
+
+    connectTimeout: 15000,
+
+    clean: true
+
+});
+
 
 // =====================================
-// 2. FILTER CONFIGURATION
+// 3. FILTER CONFIGURATION
 // =====================================
 
-// Sampling rate efektif nominal
+// Nominal sampling frequency:
+// ESP32 100 Hz, send every 5 samples = 20 Hz
+
 const FS = 20;
 
-// Butterworth High Pass Filter
-// Cutoff frequency = 0.5 Hz
+// Band-pass filter:
+// High-pass = 0.5 Hz
+// Low-pass  = 5 Hz
+
+// Second-order Butterworth HPF
 
 const HP = {
+
     b0: 0.8948586061,
     b1: -1.7897172122,
     b2: 0.8948586061,
+
     a1: -1.7786317778,
     a2: 0.8008026467
+
 };
 
-// Butterworth Low Pass Filter
-// Cutoff frequency = 5 Hz
+
+// Second-order Butterworth LPF
 
 const LP = {
+
     b0: 0.2928932188,
     b1: 0.5857864376,
     b2: 0.2928932188,
+
     a1: 0,
     a2: -0.1715728753
+
 };
 
 
 // =====================================
-// 3. BIQUAD FILTER
+// 4. BIQUAD FILTER
 // =====================================
 
 class BiquadFilter {
@@ -71,8 +343,6 @@ class BiquadFilter {
 
         const c = this.c;
 
-        // Hindari lonjakan awal filter
-
         if (!this.initialized) {
 
             this.x1 = x;
@@ -85,11 +355,17 @@ class BiquadFilter {
         }
 
         const y =
+
             c.b0 * x +
+
             c.b1 * this.x1 +
+
             c.b2 * this.x2 -
+
             c.a1 * this.y1 -
+
             c.a2 * this.y2;
+
 
         this.x2 = this.x1;
         this.x1 = x;
@@ -101,26 +377,12 @@ class BiquadFilter {
 
     }
 
-    reset() {
-
-        this.x1 = 0;
-        this.x2 = 0;
-
-        this.y1 = 0;
-        this.y2 = 0;
-
-        this.initialized = false;
-
-    }
-
 }
 
 
 // =====================================
-// 4. BAND PASS FILTER
+// 5. BANDPASS FILTER
 // =====================================
-
-// HPF -> LPF
 
 function createPPGFilter() {
 
@@ -130,18 +392,18 @@ function createPPGFilter() {
 
     return function(signal) {
 
-        const highPassed = highPass.process(signal);
+        const hpOutput = highPass.process(signal);
 
-        const filtered = lowPass.process(highPassed);
+        const lpOutput = lowPass.process(hpOutput);
 
-        return filtered;
+        return lpOutput;
 
     };
 
 }
 
 
-// Filter IR dan RED secara terpisah
+// Separate IR and RED filters
 
 const filterIR = createPPGFilter();
 
@@ -149,7 +411,7 @@ const filterRED = createPPGFilter();
 
 
 // =====================================
-// 5. DATA STORAGE
+// 6. DATA STORAGE
 // =====================================
 
 const MAX_POINTS = 300;
@@ -158,20 +420,24 @@ let sampleNumber = 0;
 
 let labels = [];
 
-// IR data
+// IR
+
 let irData = [];
+
 let filteredIR = [];
 
-// RED data
+// RED
+
 let redData = [];
+
 let filteredRED = [];
 
 
 // =====================================
-// 6. CHART CONFIGURATION
+// 7. CREATE CHART
 // =====================================
 
-function createChart(canvasID, color, rawData, filteredData) {
+function createChart(canvasID, color, raw, filtered) {
 
     return new Chart(
 
@@ -188,9 +454,10 @@ function createChart(canvasID, color, rawData, filteredData) {
                 datasets: [
 
                     {
+
                         label: "Raw Signal",
 
-                        data: rawData,
+                        data: raw,
 
                         borderColor: "#A0A0A0",
 
@@ -203,9 +470,10 @@ function createChart(canvasID, color, rawData, filteredData) {
                     },
 
                     {
+
                         label: "Filtered Signal",
 
-                        data: filteredData,
+                        data: filtered,
 
                         borderColor: color,
 
@@ -229,18 +497,16 @@ function createChart(canvasID, color, rawData, filteredData) {
 
                 animation: false,
 
-                interaction: {
-                    intersect: false,
-                    mode: "index"
-                },
-
                 scales: {
 
                     x: {
 
                         title: {
+
                             display: true,
+
                             text: "Sample"
+
                         }
 
                     },
@@ -248,8 +514,11 @@ function createChart(canvasID, color, rawData, filteredData) {
                     y: {
 
                         title: {
+
                             display: true,
+
                             text: "Amplitude"
+
                         }
 
                     }
@@ -259,7 +528,9 @@ function createChart(canvasID, color, rawData, filteredData) {
                 plugins: {
 
                     legend: {
+
                         display: true
+
                     }
 
                 }
@@ -274,7 +545,7 @@ function createChart(canvasID, color, rawData, filteredData) {
 
 
 // =====================================
-// 7. CREATE IR AND RED CHART
+// 8. INITIALIZE CHARTS
 // =====================================
 
 const irChart = createChart(
@@ -304,14 +575,14 @@ const redChart = createChart(
 
 
 // =====================================
-// 8. MQTT CONNECTION
+// 9. MQTT CONNECTED
 // =====================================
 
 client.on("connect", function() {
 
     mqttStatus.innerText = "CONNECTED";
 
-    mqttStatus.className = "status connected";
+    mqttStatus.className = "connected";
 
     console.log("MQTT CONNECTED");
 
@@ -319,7 +590,7 @@ client.on("connect", function() {
 
         if (error) {
 
-            console.log("SUBSCRIBE ERROR:", error);
+            console.error("SUBSCRIBE ERROR:", error);
 
         } else {
 
@@ -332,11 +603,15 @@ client.on("connect", function() {
 });
 
 
+// =====================================
+// 10. MQTT DISCONNECTED
+// =====================================
+
 client.on("offline", function() {
 
     mqttStatus.innerText = "OFFLINE";
 
-    mqttStatus.className = "status disconnected";
+    mqttStatus.className = "disconnected";
 
 });
 
@@ -345,24 +620,24 @@ client.on("reconnect", function() {
 
     mqttStatus.innerText = "RECONNECTING";
 
-    mqttStatus.className = "status connecting";
+    mqttStatus.className = "connecting";
 
 });
 
 
 client.on("error", function(error) {
 
-    console.log("MQTT ERROR:", error);
+    console.error("MQTT ERROR:", error);
 
-    mqttStatus.innerText = "ERROR";
+    mqttStatus.innerText = "CONNECTION ERROR";
 
-    mqttStatus.className = "status disconnected";
+    mqttStatus.className = "disconnected";
 
 });
 
 
 // =====================================
-// 9. RECEIVE MQTT DATA
+// 11. RECEIVE MQTT DATA
 // =====================================
 
 client.on("message", function(receivedTopic, message) {
@@ -381,60 +656,63 @@ client.on("message", function(receivedTopic, message) {
 
         const red = Number(data.red);
 
+
         if (
+
             !Number.isFinite(ir) ||
+
             !Number.isFinite(red)
+
         ) {
+
+            console.warn("INVALID DATA:", data);
 
             return;
 
         }
 
 
-        // =================================
-        // FILTER IR AND RED
-        // =================================
+        // FILTER SIGNALS
 
         const irFiltered = filterIR(ir);
 
         const redFiltered = filterRED(red);
 
 
-        // =================================
-        // SAVE DATA
-        // =================================
+        // UPDATE SAMPLE
 
         sampleNumber++;
 
         labels.push(sampleNumber);
 
 
-        // IR
+        // SAVE IR
+
         irData.push(ir);
 
         filteredIR.push(irFiltered);
 
 
-        // RED
+        // SAVE RED
+
         redData.push(red);
 
         filteredRED.push(redFiltered);
 
 
-        // =================================
-        // UPDATE VALUE DISPLAY
-        // =================================
+        // UPDATE VALUE
 
         document.getElementById("irValue").innerText =
+
             irFiltered.toFixed(2);
 
+
         document.getElementById("redValue").innerText =
+
             redFiltered.toFixed(2);
 
 
-        // =================================
-        // LIMIT DATA TO 300 POINTS
-        // =================================
+        // LIMIT DATA
 
         if (labels.length > MAX_POINTS) {
 
@@ -451,18 +729,14 @@ client.on("message", function(receivedTopic, message) {
         }
 
 
-        // =================================
-        // UPDATE GRAPH
-        // =================================
+        // UPDATE CHART
 
         irChart.update("none");
 
         redChart.update("none");
 
 
-        // =================================
-        // SERIAL CONSOLE
-        // =================================
+        // DEBUG
 
         console.log(
 
@@ -480,10 +754,27 @@ client.on("message", function(receivedTopic, message) {
 
     catch(error) {
 
-        console.log("DATA ERROR:", error);
+        console.error("DATA ERROR:", error);
 
     }
 
 });
 
+
+// =====================================
+// 12. MQTT MESSAGE DEBUG
+// =====================================
+
+console.log("PPG DASHBOARD INITIALIZED");
+
+console.log("MQTT BROKER:", broker);
+
+console.log("MQTT TOPIC:", topic);
+
+console.log("FILTER:", "0.5 - 5 Hz");
+
 </script>
+
+</body>
+
+</html>
