@@ -1,226 +1,9 @@
 
-<!DOCTYPE html>
-<html lang="id">
-
-<head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-
-    <title>PPG Monitoring Dashboard</title>
-
-    <!-- Chart.js -->
-    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
-
-    <!-- MQTT.js -->
-    <script src="https://unpkg.com/mqtt/dist/mqtt.min.js"></script>
-
-    <style>
-        * {
-            box-sizing: border-box;
-        }
-
-        body {
-            margin: 0;
-            padding: 20px;
-            font-family: Arial, sans-serif;
-            background: #f1f5f9;
-            color: #1e293b;
-        }
-
-        .container {
-            max-width: 1100px;
-            margin: auto;
-        }
-
-        header {
-            text-align: center;
-            margin-bottom: 25px;
-        }
-
-        header h1 {
-            color: #0f172a;
-            margin-bottom: 8px;
-        }
-
-        header p {
-            color: #64748b;
-        }
-
-        .status-card {
-            background: white;
-            padding: 18px;
-            border-radius: 12px;
-            margin-bottom: 20px;
-            display: flex;
-            justify-content: space-between;
-            align-items: center;
-            box-shadow: 0 2px 8px #00000010;
-        }
-
-        .status {
-            font-weight: bold;
-        }
-
-        .connected {
-            color: #16a34a;
-        }
-
-        .disconnected {
-            color: #dc2626;
-        }
-
-        .connecting {
-            color: #d97706;
-        }
-
-        .info-grid {
-            display: grid;
-            grid-template-columns: 1fr 1fr;
-            gap: 18px;
-            margin-bottom: 20px;
-        }
-
-        .info-card {
-            background: white;
-            padding: 20px;
-            border-radius: 12px;
-            box-shadow: 0 2px 8px #00000010;
-        }
-
-        .info-card h3 {
-            margin: 0 0 12px;
-        }
-
-        .value {
-            font-size: 27px;
-            font-weight: bold;
-        }
-
-        .ir-value {
-            color: #2563eb;
-        }
-
-        .red-value {
-            color: #dc2626;
-        }
-
-        .chart-card {
-            background: white;
-            padding: 20px;
-            border-radius: 12px;
-            margin-bottom: 22px;
-            box-shadow: 0 2px 8px #00000010;
-        }
-
-        .chart-card h2 {
-            margin-top: 0;
-        }
-
-        .chart-container {
-            position: relative;
-            height: 300px;
-            width: 100%;
-        }
-
-        footer {
-            text-align: center;
-            color: #64748b;
-            font-size: 13px;
-            padding: 15px;
-        }
-
-        @media (max-width: 600px) {
-            .info-grid {
-                grid-template-columns: 1fr;
-            }
-
-            .chart-container {
-                height: 240px;
-            }
-        }
-    </style>
-</head>
-
-<body>
-
-<div class="container">
-
-    <!-- HEADER -->
-    <header>
-        <h1>PPG Monitoring Dashboard</h1>
-        <p>ESP32 + MAX30102 | Real-Time Signal Monitoring</p>
-    </header>
-
-    <!-- MQTT STATUS -->
-    <div class="status-card">
-
-        <strong>MQTT Connection</strong>
-
-        <span id="mqttStatus" class="status connecting">
-            CONNECTING...
-        </span>
-
-    </div>
-
-    <!-- DATA VALUE -->
-    <div class="info-grid">
-
-        <div class="info-card">
-
-            <h3>IR Signal</h3>
-
-            <div class="value ir-value" id="irValue">
-                0.00
-            </div>
-
-        </div>
-
-        <div class="info-card">
-
-            <h3>RED Signal</h3>
-
-            <div class="value red-value" id="redValue">
-                0.00
-            </div>
-
-        </div>
-
-    </div>
-
-    <!-- IR GRAPH -->
-    <div class="chart-card">
-
-        <h2>IR Signal Waveform</h2>
-
-        <div class="chart-container">
-            <canvas id="irChart"></canvas>
-        </div>
-
-    </div>
-
-    <!-- RED GRAPH -->
-    <div class="chart-card">
-
-        <h2>RED Signal Waveform</h2>
-
-        <div class="chart-container">
-            <canvas id="redChart"></canvas>
-        </div>
-
-    </div>
-
-    <footer>
-        PPG Monitoring System | Biomedical Engineering
-    </footer>
-
-</div>
-
-
 <script>
 
-// =====================================
+// ==========================================
 // 1. MQTT CONFIGURATION
-// =====================================
+// ==========================================
 
 const broker = "wss://broker.emqx.io:8084/mqtt";
 
@@ -235,122 +18,291 @@ const client = mqtt.connect(broker, {
 const mqttStatus = document.getElementById("mqttStatus");
 
 
-// =====================================
-// 2. DATA STORAGE
-// =====================================
+// ==========================================
+// 2. FILTER CONFIGURATION
+// ==========================================
+
+// Sampling rate efektif nominal: 20 Hz
+const FS = 20;
+
+// Butterworth High-Pass Filter 0.5 Hz
+const HP = {
+    b0: 0.8948586061,
+    b1: -1.7897172122,
+    b2: 0.8948586061,
+    a1: -1.7786317778,
+    a2: 0.8008026467
+};
+
+// Butterworth Low-Pass Filter 5 Hz
+const LP = {
+    b0: 0.2928932188,
+    b1: 0.5857864376,
+    b2: 0.2928932188,
+    a1: 0,
+    a2: 0.1715728753
+};
+
+
+// ==========================================
+// 3. BIQUAD FILTER
+// ==========================================
+
+class BiquadFilter {
+
+    constructor(coeff) {
+
+        this.c = coeff;
+
+        this.reset();
+
+    }
+
+    reset() {
+
+        this.x1 = 0;
+        this.x2 = 0;
+
+        this.y1 = 0;
+        this.y2 = 0;
+
+        this.initialized = false;
+
+    }
+
+    process(x) {
+
+        const c = this.c;
+
+        // Mengurangi transien saat awal pengukuran
+        if (!this.initialized) {
+
+            this.x1 = x;
+            this.x2 = x;
+
+            this.y1 = 0;
+            this.y2 = 0;
+
+            this.initialized = true;
+
+        }
+
+        const y =
+            c.b0 * x +
+            c.b1 * this.x1 +
+            c.b2 * this.x2 -
+            c.a1 * this.y1 -
+            c.a2 * this.y2;
+
+        this.x2 = this.x1;
+        this.x1 = x;
+
+        this.y2 = this.y1;
+        this.y1 = y;
+
+        return y;
+
+    }
+
+}
+
+
+// ==========================================
+// 4. BUTTERWORTH BANDPASS FILTER
+// ==========================================
+
+// HPF 0.5 Hz -> LPF 5 Hz
+
+function createPPGFilter() {
+
+    const highPass = new BiquadFilter(HP);
+
+    const lowPass = new BiquadFilter(LP);
+
+    return function(signal) {
+
+        const highPassed =
+            highPass.process(signal);
+
+        const filtered =
+            lowPass.process(highPassed);
+
+        return filtered;
+
+    };
+
+}
+
+
+// Filter IR dan RED secara terpisah
+const filterIR = createPPGFilter();
+
+const filterRED = createPPGFilter();
+
+
+// ==========================================
+// 5. DATA STORAGE
+// ==========================================
 
 const MAX_POINTS = 300;
 
 let sampleNumber = 0;
 
-let irData = [];
-
-let redData = [];
-
 let labels = [];
 
+// IR
+let rawIR = [];
+let filteredIR = [];
 
-// =====================================
-// 3. IR CHART
-// =====================================
+// RED
+let rawRED = [];
+let filteredRED = [];
 
-const irChart = new Chart(
-    document.getElementById("irChart"),
-    {
-        type: "line",
 
-        data: {
-            labels: labels,
+// ==========================================
+// 6. CHART CONFIGURATION
+// ==========================================
 
-            datasets: [{
-                label: "IR Signal",
-                data: irData,
+function createChart(
+    canvasID,
+    color,
+    rawData,
+    filteredData
+) {
 
-                borderColor: "#2563eb",
-                borderWidth: 1.5,
+    return new Chart(
+        document.getElementById(canvasID),
+        {
 
-                pointRadius: 0,
-                tension: 0.1
-            }]
-        },
+            type: "line",
 
-        options: {
-            responsive: true,
-            maintainAspectRatio: false,
-            animation: false,
+            data: {
 
-            scales: {
-                x: {
-                    title: {
-                        display: true,
-                        text: "Sample"
+                labels: labels,
+
+                datasets: [
+
+                    // RAW SIGNAL
+                    {
+                        label: "Raw Signal",
+
+                        data: rawData,
+
+                        borderColor: "#A0A0A0",
+
+                        borderWidth: 1,
+
+                        pointRadius: 0,
+
+                        tension: 0
+
+                    },
+
+                    // FILTERED SIGNAL
+                    {
+                        label: "Filtered Signal",
+
+                        data: filteredData,
+
+                        borderColor: color,
+
+                        borderWidth: 2,
+
+                        pointRadius: 0,
+
+                        tension: 0
+
                     }
+
+                ]
+
+            },
+
+            options: {
+
+                responsive: true,
+
+                maintainAspectRatio: false,
+
+                animation: false,
+
+                interaction: {
+
+                    intersect: false,
+
+                    mode: "index"
+
                 },
 
-                y: {
-                    title: {
-                        display: true,
-                        text: "Amplitude"
+                scales: {
+
+                    x: {
+
+                        title: {
+
+                            display: true,
+
+                            text: "Sample"
+
+                        }
+
+                    },
+
+                    y: {
+
+                        title: {
+
+                            display: true,
+
+                            text: "Amplitude"
+
+                        }
+
                     }
+
+                },
+
+                plugins: {
+
+                    legend: {
+
+                        display: true
+
+                    }
+
                 }
+
             }
+
         }
-    }
+
+    );
+
+}
+
+
+// ==========================================
+// 7. CREATE IR AND RED CHART
+// ==========================================
+
+const irChart = createChart(
+    "irChart",
+    "#2563eb",
+    rawIR,
+    filteredIR
+);
+
+const redChart = createChart(
+    "redChart",
+    "#dc2626",
+    rawRED,
+    filteredRED
 );
 
 
-// =====================================
-// 4. RED CHART
-// =====================================
-
-const redChart = new Chart(
-    document.getElementById("redChart"),
-    {
-        type: "line",
-
-        data: {
-            labels: labels,
-
-            datasets: [{
-                label: "RED Signal",
-                data: redData,
-
-                borderColor: "#dc2626",
-                borderWidth: 1.5,
-
-                pointRadius: 0,
-                tension: 0.1
-            }]
-        },
-
-        options: {
-            responsive: true,
-            maintainAspectRatio: false,
-            animation: false,
-
-            scales: {
-                x: {
-                    title: {
-                        display: true,
-                        text: "Sample"
-                    }
-                },
-
-                y: {
-                    title: {
-                        display: true,
-                        text: "Amplitude"
-                    }
-                }
-            }
-        }
-    }
-);
-
-
-// =====================================
-// 5. MQTT CONNECTED
-// =====================================
+// ==========================================
+// 8. MQTT CONNECTION
+// ==========================================
 
 client.on("connect", function() {
 
@@ -363,19 +315,19 @@ client.on("connect", function() {
     client.subscribe(topic, function(error) {
 
         if (error) {
+
             console.log("SUBSCRIBE ERROR:", error);
+
         } else {
+
             console.log("SUBSCRIBED:", topic);
+
         }
 
     });
 
 });
 
-
-// =====================================
-// 6. MQTT DISCONNECTED
-// =====================================
 
 client.on("offline", function() {
 
@@ -385,6 +337,7 @@ client.on("offline", function() {
 
 });
 
+
 client.on("reconnect", function() {
 
     mqttStatus.innerText = "RECONNECTING";
@@ -392,6 +345,7 @@ client.on("reconnect", function() {
     mqttStatus.className = "status connecting";
 
 });
+
 
 client.on("error", function(error) {
 
@@ -404,14 +358,16 @@ client.on("error", function(error) {
 });
 
 
-// =====================================
-// 7. RECEIVE MQTT DATA
-// =====================================
+// ==========================================
+// 9. RECEIVE MQTT DATA
+// ==========================================
 
 client.on("message", function(receivedTopic, message) {
 
     if (receivedTopic !== topic) {
+
         return;
+
     }
 
     try {
@@ -422,50 +378,100 @@ client.on("message", function(receivedTopic, message) {
 
         const red = Number(data.red);
 
-        if (!Number.isFinite(ir) ||
-            !Number.isFinite(red)) {
+        if (
+            !Number.isFinite(ir) ||
+            !Number.isFinite(red)
+        ) {
+
             return;
+
         }
+
+
+        // ==================================
+        // FILTER IR AND RED
+        // ==================================
+
+        const irFiltered = filterIR(ir);
+
+        const redFiltered = filterRED(red);
+
+
+        // ==================================
+        // UPDATE SAMPLE NUMBER
+        // ==================================
 
         sampleNumber++;
 
-        // SAVE DATA
-
         labels.push(sampleNumber);
 
-        irData.push(ir);
 
-        redData.push(red);
+        // ==================================
+        // SAVE IR DATA
+        // ==================================
 
-        // UPDATE VALUE DISPLAY
+        rawIR.push(ir);
+
+        filteredIR.push(irFiltered);
+
+
+        // ==================================
+        // SAVE RED DATA
+        // ==================================
+
+        rawRED.push(red);
+
+        filteredRED.push(redFiltered);
+
+
+        // ==================================
+        // DISPLAY FILTERED VALUE
+        // ==================================
 
         document.getElementById("irValue").innerText =
-            ir.toFixed(2);
+            irFiltered.toFixed(2);
 
         document.getElementById("redValue").innerText =
-            red.toFixed(2);
+            redFiltered.toFixed(2);
 
+
+        // ==================================
         // LIMIT DATA TO 300 POINTS
+        // ==================================
 
         if (labels.length > MAX_POINTS) {
 
             labels.shift();
 
-            irData.shift();
+            rawIR.shift();
 
-            redData.shift();
+            filteredIR.shift();
+
+            rawRED.shift();
+
+            filteredRED.shift();
 
         }
 
-        // UPDATE GRAPH
+
+        // ==================================
+        // UPDATE CHART
+        // ==================================
 
         irChart.update("none");
 
         redChart.update("none");
 
+
+        // ==================================
+        // SERIAL CONSOLE
+        // ==================================
+
         console.log(
-            "IR:", ir,
-            "RED:", red
+            "IR RAW:", ir,
+            "IR FILTERED:", irFiltered,
+            "RED RAW:", red,
+            "RED FILTERED:", redFiltered
         );
 
     }
@@ -479,6 +485,3 @@ client.on("message", function(receivedTopic, message) {
 });
 
 </script>
-
-</body>
-</html>
