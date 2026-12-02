@@ -1,9 +1,8 @@
-
 <script>
 
-// ==========================================
+// =====================================
 // 1. MQTT CONFIGURATION
-// ==========================================
+// =====================================
 
 const broker = "wss://broker.emqx.io:8084/mqtt";
 
@@ -18,14 +17,16 @@ const client = mqtt.connect(broker, {
 const mqttStatus = document.getElementById("mqttStatus");
 
 
-// ==========================================
+// =====================================
 // 2. FILTER CONFIGURATION
-// ==========================================
+// =====================================
 
-// Sampling rate efektif nominal: 20 Hz
+// Sampling rate efektif nominal
 const FS = 20;
 
-// Butterworth High-Pass Filter 0.5 Hz
+// Butterworth High Pass Filter
+// Cutoff frequency = 0.5 Hz
+
 const HP = {
     b0: 0.8948586061,
     b1: -1.7897172122,
@@ -34,31 +35,27 @@ const HP = {
     a2: 0.8008026467
 };
 
-// Butterworth Low-Pass Filter 5 Hz
+// Butterworth Low Pass Filter
+// Cutoff frequency = 5 Hz
+
 const LP = {
     b0: 0.2928932188,
     b1: 0.5857864376,
     b2: 0.2928932188,
     a1: 0,
-    a2: 0.1715728753
+    a2: -0.1715728753
 };
 
 
-// ==========================================
+// =====================================
 // 3. BIQUAD FILTER
-// ==========================================
+// =====================================
 
 class BiquadFilter {
 
     constructor(coeff) {
 
         this.c = coeff;
-
-        this.reset();
-
-    }
-
-    reset() {
 
         this.x1 = 0;
         this.x2 = 0;
@@ -74,16 +71,16 @@ class BiquadFilter {
 
         const c = this.c;
 
-        // Mengurangi transien saat awal pengukuran
+        // Hindari lonjakan awal filter
+
         if (!this.initialized) {
 
             this.x1 = x;
             this.x2 = x;
 
-            this.y1 = 0;
-            this.y2 = 0;
-
             this.initialized = true;
+
+            return 0;
 
         }
 
@@ -104,14 +101,26 @@ class BiquadFilter {
 
     }
 
+    reset() {
+
+        this.x1 = 0;
+        this.x2 = 0;
+
+        this.y1 = 0;
+        this.y2 = 0;
+
+        this.initialized = false;
+
+    }
+
 }
 
 
-// ==========================================
-// 4. BUTTERWORTH BANDPASS FILTER
-// ==========================================
+// =====================================
+// 4. BAND PASS FILTER
+// =====================================
 
-// HPF 0.5 Hz -> LPF 5 Hz
+// HPF -> LPF
 
 function createPPGFilter() {
 
@@ -121,11 +130,9 @@ function createPPGFilter() {
 
     return function(signal) {
 
-        const highPassed =
-            highPass.process(signal);
+        const highPassed = highPass.process(signal);
 
-        const filtered =
-            lowPass.process(highPassed);
+        const filtered = lowPass.process(highPassed);
 
         return filtered;
 
@@ -135,14 +142,15 @@ function createPPGFilter() {
 
 
 // Filter IR dan RED secara terpisah
+
 const filterIR = createPPGFilter();
 
 const filterRED = createPPGFilter();
 
 
-// ==========================================
+// =====================================
 // 5. DATA STORAGE
-// ==========================================
+// =====================================
 
 const MAX_POINTS = 300;
 
@@ -150,28 +158,25 @@ let sampleNumber = 0;
 
 let labels = [];
 
-// IR
-let rawIR = [];
+// IR data
+let irData = [];
 let filteredIR = [];
 
-// RED
-let rawRED = [];
+// RED data
+let redData = [];
 let filteredRED = [];
 
 
-// ==========================================
+// =====================================
 // 6. CHART CONFIGURATION
-// ==========================================
+// =====================================
 
-function createChart(
-    canvasID,
-    color,
-    rawData,
-    filteredData
-) {
+function createChart(canvasID, color, rawData, filteredData) {
 
     return new Chart(
+
         document.getElementById(canvasID),
+
         {
 
             type: "line",
@@ -182,7 +187,6 @@ function createChart(
 
                 datasets: [
 
-                    // RAW SIGNAL
                     {
                         label: "Raw Signal",
 
@@ -198,7 +202,6 @@ function createChart(
 
                     },
 
-                    // FILTERED SIGNAL
                     {
                         label: "Filtered Signal",
 
@@ -227,11 +230,8 @@ function createChart(
                 animation: false,
 
                 interaction: {
-
                     intersect: false,
-
                     mode: "index"
-
                 },
 
                 scales: {
@@ -239,11 +239,8 @@ function createChart(
                     x: {
 
                         title: {
-
                             display: true,
-
                             text: "Sample"
-
                         }
 
                     },
@@ -251,11 +248,8 @@ function createChart(
                     y: {
 
                         title: {
-
                             display: true,
-
                             text: "Amplitude"
-
                         }
 
                     }
@@ -265,9 +259,7 @@ function createChart(
                 plugins: {
 
                     legend: {
-
                         display: true
-
                     }
 
                 }
@@ -281,28 +273,39 @@ function createChart(
 }
 
 
-// ==========================================
+// =====================================
 // 7. CREATE IR AND RED CHART
-// ==========================================
+// =====================================
 
 const irChart = createChart(
+
     "irChart",
+
     "#2563eb",
-    rawIR,
+
+    irData,
+
     filteredIR
+
 );
+
 
 const redChart = createChart(
+
     "redChart",
+
     "#dc2626",
-    rawRED,
+
+    redData,
+
     filteredRED
+
 );
 
 
-// ==========================================
+// =====================================
 // 8. MQTT CONNECTION
-// ==========================================
+// =====================================
 
 client.on("connect", function() {
 
@@ -358,9 +361,9 @@ client.on("error", function(error) {
 });
 
 
-// ==========================================
+// =====================================
 // 9. RECEIVE MQTT DATA
-// ==========================================
+// =====================================
 
 client.on("message", function(receivedTopic, message) {
 
@@ -388,45 +391,39 @@ client.on("message", function(receivedTopic, message) {
         }
 
 
-        // ==================================
+        // =================================
         // FILTER IR AND RED
-        // ==================================
+        // =================================
 
         const irFiltered = filterIR(ir);
 
         const redFiltered = filterRED(red);
 
 
-        // ==================================
-        // UPDATE SAMPLE NUMBER
-        // ==================================
+        // =================================
+        // SAVE DATA
+        // =================================
 
         sampleNumber++;
 
         labels.push(sampleNumber);
 
 
-        // ==================================
-        // SAVE IR DATA
-        // ==================================
-
-        rawIR.push(ir);
+        // IR
+        irData.push(ir);
 
         filteredIR.push(irFiltered);
 
 
-        // ==================================
-        // SAVE RED DATA
-        // ==================================
-
-        rawRED.push(red);
+        // RED
+        redData.push(red);
 
         filteredRED.push(redFiltered);
 
 
-        // ==================================
-        // DISPLAY FILTERED VALUE
-        // ==================================
+        // =================================
+        // UPDATE VALUE DISPLAY
+        // =================================
 
         document.getElementById("irValue").innerText =
             irFiltered.toFixed(2);
@@ -435,43 +432,48 @@ client.on("message", function(receivedTopic, message) {
             redFiltered.toFixed(2);
 
 
-        // ==================================
+        // =================================
         // LIMIT DATA TO 300 POINTS
-        // ==================================
+        // =================================
 
         if (labels.length > MAX_POINTS) {
 
             labels.shift();
 
-            rawIR.shift();
+            irData.shift();
 
             filteredIR.shift();
 
-            rawRED.shift();
+            redData.shift();
 
             filteredRED.shift();
 
         }
 
 
-        // ==================================
-        // UPDATE CHART
-        // ==================================
+        // =================================
+        // UPDATE GRAPH
+        // =================================
 
         irChart.update("none");
 
         redChart.update("none");
 
 
-        // ==================================
+        // =================================
         // SERIAL CONSOLE
-        // ==================================
+        // =================================
 
         console.log(
+
             "IR RAW:", ir,
+
             "IR FILTERED:", irFiltered,
+
             "RED RAW:", red,
+
             "RED FILTERED:", redFiltered
+
         );
 
     }
