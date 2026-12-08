@@ -1,7 +1,6 @@
 
 <!DOCTYPE html>
 <html lang="id">
-
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
@@ -105,7 +104,6 @@
             font-size: 25px;
         }
 
-        /* 2 KOLOM */
         .chart-grid {
             display: grid;
             grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -132,6 +130,12 @@
             height: 300px;
         }
 
+        .data-info {
+            color: #64748b;
+            font-size: 13px;
+            margin-top: 8px;
+        }
+
         footer {
             text-align: center;
             color: #64748b;
@@ -140,11 +144,11 @@
         }
 
         @media (max-width: 768px) {
-
-            .chart-grid {
-                grid-template-columns: 1fr;
+            body {
+                padding: 12px;
             }
 
+            .chart-grid,
             .info-grid {
                 grid-template-columns: 1fr;
             }
@@ -153,9 +157,7 @@
                 height: 260px;
             }
         }
-
     </style>
-
 </head>
 
 <body>
@@ -173,133 +175,95 @@
         </p>
     </header>
 
-
     <!-- MQTT STATUS -->
 
     <div class="status-card">
-
         <strong>MQTT Connection</strong>
 
         <span id="mqttStatus" class="status connecting">
             CONNECTING...
         </span>
-
     </div>
-
 
     <!-- DATA VALUE -->
 
     <div class="info-grid">
 
         <div class="info-card">
-
             <h3>Raw IR Signal</h3>
 
             <div class="value ir-value" id="irValue">
                 0.00
             </div>
-
         </div>
 
         <div class="info-card">
-
             <h3>Raw RED Signal</h3>
 
             <div class="value red-value" id="redValue">
                 0.00
             </div>
-
         </div>
 
     </div>
 
+    <div class="data-info" id="dataInfo">
+        Waiting for PPG data...
+    </div>
 
-    <!-- ============================== -->
     <!-- RED CHANNEL -->
-    <!-- ============================== -->
 
     <h2 class="channel-title">RED Channel</h2>
 
     <div class="chart-grid">
 
-        <!-- GRAPH 1 RAW RED -->
-
         <div class="chart-card">
-
             <h3>Raw Red Signal</h3>
 
             <div class="chart-container">
-
                 <canvas id="rawRedChart"></canvas>
-
             </div>
-
         </div>
 
-
-        <!-- GRAPH 2 FILTERED RED -->
-
         <div class="chart-card">
-
             <h3>Filtered Red Signal</h3>
 
             <div class="chart-container">
-
                 <canvas id="filteredRedChart"></canvas>
-
             </div>
-
         </div>
 
     </div>
 
-
-    <!-- ============================== -->
     <!-- IR CHANNEL -->
-    <!-- ============================== -->
 
     <h2 class="channel-title">IR Channel</h2>
 
     <div class="chart-grid">
 
-        <!-- GRAPH 3 RAW IR -->
-
         <div class="chart-card">
-
             <h3>Raw IR Signal</h3>
 
             <div class="chart-container">
-
                 <canvas id="rawIrChart"></canvas>
-
             </div>
-
         </div>
 
-
-        <!-- GRAPH 4 FILTERED IR -->
-
         <div class="chart-card">
-
             <h3>Filtered IR Signal</h3>
 
             <div class="chart-container">
-
                 <canvas id="filteredIrChart"></canvas>
-
             </div>
-
         </div>
 
     </div>
-
 
     <footer>
         PPG Monitoring System | Biomedical Engineering
     </footer>
 
 </div>
-
 
 <script>
 
@@ -311,52 +275,75 @@ const broker = "wss://broker.emqx.io:8084/mqtt";
 
 const topic = "ppg/demo-kelompok-unik/raw";
 
-const client = mqtt.connect(broker, {
-
-    reconnectPeriod: 3000,
-
-    connectTimeout: 10000,
-
-    clean: true
-
-});
-
 const mqttStatus =
     document.getElementById("mqttStatus");
+
+const dataInfo =
+    document.getElementById("dataInfo");
+
+const clientId =
+    "PPG-Dashboard-" +
+    Math.random().toString(16).substring(2, 10);
+
+console.log("MQTT BROKER:", broker);
+console.log("MQTT TOPIC:", topic);
+console.log("MQTT CLIENT:", clientId);
+
+function setMQTTStatus(message, className) {
+
+    mqttStatus.innerText = message;
+
+    mqttStatus.className =
+        "status " + className;
+}
+
+setMQTTStatus("CONNECTING...", "connecting");
+
+const client = mqtt.connect(broker, {
+
+    clientId: clientId,
+
+    clean: true,
+
+    connectTimeout: 15000,
+
+    reconnectPeriod: 5000,
+
+    keepalive: 30,
+
+    protocolVersion: 4
+
+});
 
 
 // =====================================
 // 2. SAMPLING CONFIGURATION
 // =====================================
 
-// ESP32 mengirim 1 data setiap 5 sampel
-// Sensor sampling rate = 100 Hz
-// Maka data MQTT = 20 Hz
+// ESP32 sampling = 100 Hz
+// ESP32 publish setiap 5 sampel
+// Dashboard menerima sekitar 20 data/detik
 
 const FS = 20;
 
-const MAX_POINTS = 300;
+// Menampilkan 12.000 sampel terakhir
+const MAX_POINTS = 12000;
 
 let sampleNumber = 0;
 
 
 // =====================================
-// 3. BUTTERWORTH BIQUAD FILTER
+// 3. BIQUAD FILTER
 // =====================================
-
-// Setiap channel menggunakan:
-// High-pass 0.5 Hz
-// Low-pass 4.5 Hz
-// Q Butterworth = 0.7071
 
 class BiquadFilter {
 
     constructor(type, cutoff, fs, Q = 0.70710678) {
 
-        const w0 = 2 * Math.PI * cutoff / fs;
+        const w0 =
+            2 * Math.PI * cutoff / fs;
 
         const cosw0 = Math.cos(w0);
-
         const sinw0 = Math.sin(w0);
 
         const alpha =
@@ -367,43 +354,30 @@ class BiquadFilter {
         if (type === "lowpass") {
 
             b0 = (1 - cosw0) / 2;
-
             b1 = 1 - cosw0;
-
             b2 = (1 - cosw0) / 2;
 
             a0 = 1 + alpha;
-
             a1 = -2 * cosw0;
-
             a2 = 1 - alpha;
 
-        }
-
-        else {
+        } else {
 
             b0 = (1 + cosw0) / 2;
-
             b1 = -(1 + cosw0);
-
             b2 = (1 + cosw0) / 2;
 
             a0 = 1 + alpha;
-
             a1 = -2 * cosw0;
-
             a2 = 1 - alpha;
 
         }
 
         this.b0 = b0 / a0;
-
         this.b1 = b1 / a0;
-
         this.b2 = b2 / a0;
 
         this.a1 = a1 / a0;
-
         this.a2 = a2 / a0;
 
         this.x1 = 0;
@@ -416,17 +390,14 @@ class BiquadFilter {
 
     }
 
-
     process(input) {
 
         if (!this.initialized) {
 
             this.x1 = input;
-
             this.x2 = input;
 
             this.y1 = 0;
-
             this.y2 = 0;
 
             this.initialized = true;
@@ -445,15 +416,11 @@ class BiquadFilter {
 
             this.a2 * this.y2;
 
-
         this.x2 = this.x1;
-
         this.x1 = input;
 
         this.y2 = this.y1;
-
         this.y1 = output;
-
 
         return output;
 
@@ -465,9 +432,6 @@ class BiquadFilter {
 // =====================================
 // 4. BANDPASS FILTER
 // =====================================
-
-// High-pass + Low-pass
-// Filter terpisah untuk IR dan RED
 
 class BandPassFilter {
 
@@ -522,11 +486,9 @@ const irFilter =
 const labels = [];
 
 const rawRedData = [];
-
 const filteredRedData = [];
 
 const rawIrData = [];
-
 const filteredIrData = [];
 
 
@@ -534,7 +496,12 @@ const filteredIrData = [];
 // 7. CHART CONFIGURATION
 // =====================================
 
-function createChart(canvasId, label, color, data) {
+function createChart(
+    canvasId,
+    label,
+    color,
+    data
+) {
 
     return new Chart(
 
@@ -556,6 +523,8 @@ function createChart(canvasId, label, color, data) {
 
                     borderColor: color,
 
+                    backgroundColor: color + "20",
+
                     borderWidth: 1.8,
 
                     pointRadius: 0,
@@ -575,6 +544,8 @@ function createChart(canvasId, label, color, data) {
                 maintainAspectRatio: false,
 
                 animation: false,
+
+                normalized: true,
 
                 interaction: {
 
@@ -643,63 +614,32 @@ function createChart(canvasId, label, color, data) {
 // 8. CREATE FOUR GRAPHS
 // =====================================
 
-// GRAPH 1: RAW RED
-
 const rawRedChart = createChart(
-
     "rawRedChart",
-
     "Raw Red",
-
     "#dc5555",
-
     rawRedData
-
 );
-
-
-// GRAPH 2: FILTERED RED
 
 const filteredRedChart = createChart(
-
     "filteredRedChart",
-
     "Filtered Red",
-
     "#16a36a",
-
     filteredRedData
-
 );
-
-
-// GRAPH 3: RAW IR
 
 const rawIrChart = createChart(
-
     "rawIrChart",
-
     "Raw IR",
-
     "#3478db",
-
     rawIrData
-
 );
 
-
-// GRAPH 4: FILTERED IR
-
 const filteredIrChart = createChart(
-
     "filteredIrChart",
-
     "Filtered IR",
-
     "#a855d8",
-
     filteredIrData
-
 );
 
 
@@ -709,26 +649,27 @@ const filteredIrChart = createChart(
 
 client.on("connect", function() {
 
-    mqttStatus.innerText = "CONNECTED";
+    console.log("MQTT CONNECTED!");
 
-    mqttStatus.className =
-        "status connected";
+    setMQTTStatus("CONNECTED", "connected");
 
-    console.log("MQTT CONNECTED");
+    console.log("SUBSCRIBING:", topic);
 
-    client.subscribe(topic, function(error) {
+    client.subscribe(topic, { qos: 0 }, function(error) {
 
         if (error) {
 
-            console.log(
-                "SUBSCRIBE ERROR:",
-                error
+            console.error("SUBSCRIBE ERROR:", error);
+
+            setMQTTStatus(
+                "SUBSCRIBE ERROR",
+                "disconnected"
             );
 
         } else {
 
             console.log(
-                "SUBSCRIBED:",
+                "SUBSCRIBED SUCCESSFULLY:",
                 topic
             );
 
@@ -740,75 +681,90 @@ client.on("connect", function() {
 
 
 // =====================================
-// 10. MQTT DISCONNECTED
+// 10. MQTT ERROR
+// =====================================
+
+client.on("error", function(error) {
+
+    console.error("MQTT ERROR:", error);
+
+    setMQTTStatus("ERROR", "disconnected");
+
+});
+
+
+// =====================================
+// 11. MQTT OFFLINE
 // =====================================
 
 client.on("offline", function() {
 
-    mqttStatus.innerText = "OFFLINE";
+    console.warn("MQTT OFFLINE");
 
-    mqttStatus.className =
-        "status disconnected";
-
-});
-
-
-client.on("reconnect", function() {
-
-    mqttStatus.innerText = "RECONNECTING";
-
-    mqttStatus.className =
-        "status connecting";
-
-});
-
-
-client.on("error", function(error) {
-
-    console.log("MQTT ERROR:", error);
-
-    mqttStatus.innerText = "ERROR";
-
-    mqttStatus.className =
-        "status disconnected";
+    setMQTTStatus("OFFLINE", "disconnected");
 
 });
 
 
 // =====================================
-// 11. RECEIVE MQTT DATA
+// 12. MQTT RECONNECT
+// =====================================
+
+client.on("reconnect", function() {
+
+    console.log("MQTT RECONNECTING...");
+
+    setMQTTStatus(
+        "RECONNECTING",
+        "connecting"
+    );
+
+});
+
+
+// =====================================
+// 13. MQTT CLOSE
+// =====================================
+
+client.on("close", function() {
+
+    console.warn("MQTT CONNECTION CLOSED");
+
+});
+
+
+// =====================================
+// 14. RECEIVE MQTT DATA
 // =====================================
 
 client.on("message", function(receivedTopic, message) {
 
     if (receivedTopic !== topic) {
-
         return;
-
     }
 
     try {
+
+        // PARSE JSON
 
         const data =
             JSON.parse(message.toString());
 
         const ir = Number(data.ir);
-
         const red = Number(data.red);
 
+        // VALIDATE DATA
 
         if (
-
             !Number.isFinite(ir) ||
-
             !Number.isFinite(red)
-
         ) {
+
+            console.warn("INVALID PPG DATA:", data);
 
             return;
 
         }
-
 
         // =================================
         // RAW SIGNAL
@@ -816,12 +772,15 @@ client.on("message", function(receivedTopic, message) {
 
         sampleNumber++;
 
+        // =================================
+        // FILTER SIGNAL
+        // =================================
+
         const filteredRed =
             redFilter.process(red);
 
         const filteredIr =
             irFilter.process(ir);
-
 
         // =================================
         // SAVE DATA
@@ -837,20 +796,15 @@ client.on("message", function(receivedTopic, message) {
 
         filteredIrData.push(filteredIr);
 
-
         // =================================
         // UPDATE VALUE DISPLAY
         // =================================
 
         document.getElementById("irValue").innerText =
-
             ir.toFixed(2);
 
-
         document.getElementById("redValue").innerText =
-
             red.toFixed(2);
-
 
         // =================================
         // LIMIT DATA
@@ -870,6 +824,20 @@ client.on("message", function(receivedTopic, message) {
 
         }
 
+        // =================================
+        // UPDATE INFORMATION
+        // =================================
+
+        dataInfo.innerText =
+            "Received samples: " +
+            sampleNumber.toLocaleString("id-ID") +
+            " | Display window: " +
+            labels.length.toLocaleString("id-ID") +
+            " / " +
+            MAX_POINTS.toLocaleString("id-ID") +
+            " | Approx. rate: " +
+            FS +
+            " Hz";
 
         // =================================
         // UPDATE FOUR GRAPHS
@@ -883,32 +851,52 @@ client.on("message", function(receivedTopic, message) {
 
         filteredIrChart.update("none");
 
+        // =================================
+        // DEBUG CONSOLE
+        // =================================
 
-        // DEBUG
-        console.log(
+        if (sampleNumber % 20 === 0) {
 
-            "RAW RED:", red,
+            console.log(
+                "SAMPLE:", sampleNumber,
+                "RAW RED:", red,
+                "FILTERED RED:", filteredRed,
+                "RAW IR:", ir,
+                "FILTERED IR:", filteredIr
+            );
 
-            "FILTERED RED:", filteredRed,
-
-            "RAW IR:", ir,
-
-            "FILTERED IR:", filteredIr
-
-        );
+        }
 
     }
 
     catch(error) {
 
-        console.log(
-            "DATA ERROR:",
-            error
-        );
+        console.error("DATA ERROR:", error);
 
     }
 
 });
+
+
+// =====================================
+// 15. BROWSER CONNECTION INFORMATION
+// =====================================
+
+window.addEventListener("online", function() {
+
+    console.log("BROWSER ONLINE");
+
+});
+
+window.addEventListener("offline", function() {
+
+    console.warn("BROWSER OFFLINE");
+
+    setMQTTStatus("NO INTERNET", "disconnected");
+
+});
+
+console.log("PPG DASHBOARD INITIALIZED");
 
 </script>
 
